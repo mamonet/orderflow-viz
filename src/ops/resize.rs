@@ -1,5 +1,5 @@
 // src/ops/resize.rs
-// v1: nearest + bilinear resample. Replaces the buffer (dims change).
+// Nearest + bilinear resample. Replaces the buffer (dims change).
 
 use crate::image::ImageBuf;
 use crate::ops::Op;
@@ -20,17 +20,24 @@ impl Op for Resize {
     }
 }
 
+// Map a dest pixel center to a source coordinate. v1 used dst*scale, which
+// samples the pixel corner and skews downscales toward the top-left, clipping
+// the last row/column. Center sampling ((dst + 0.5) * scale - 0.5) keeps the
+// mapping symmetric so a 2x downscale averages the right pixels.
+#[inline]
+fn src_coord(d: u32, scale: f32) -> f32 {
+    (d as f32 + 0.5) * scale - 0.5
+}
+
 fn nearest(src: &ImageBuf, tw: u32, th: u32) -> ImageBuf {
     let mut dst = ImageBuf::new(tw, th);
     let sx = src.width as f32 / tw as f32;
     let sy = src.height as f32 / th as f32;
     for y in 0..th {
         for x in 0..tw {
-            // v1: floor(dst*scale). Biases toward the top-left source pixel,
-            // so downscales shift the image and drop the last row/column.
-            let px = (x as f32 * sx) as u32;
-            let py = (y as f32 * sy) as u32;
-            dst.set_pixel(x, y, src.get_pixel(px.min(src.width - 1), py.min(src.height - 1)));
+            let px = src_coord(x, sx).round().clamp(0.0, src.width as f32 - 1.0) as u32;
+            let py = src_coord(y, sy).round().clamp(0.0, src.height as f32 - 1.0) as u32;
+            dst.set_pixel(x, y, src.get_pixel(px, py));
         }
     }
     dst
@@ -42,9 +49,7 @@ fn bilinear(src: &ImageBuf, tw: u32, th: u32) -> ImageBuf {
     let sy = src.height as f32 / th as f32;
     for y in 0..th {
         for x in 0..tw {
-            let fx = x as f32 * sx;
-            let fy = y as f32 * sy;
-            dst.set_pixel(x, y, sample_bilinear(src, fx, fy));
+            dst.set_pixel(x, y, sample_bilinear(src, src_coord(x, sx), src_coord(y, sy)));
         }
     }
     dst
