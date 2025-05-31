@@ -1,16 +1,13 @@
 // src/boundary.rs
-// v1: raw alloc/free for the shared-memory path. Classic leak + from_raw_parts.
+// v2: add ptr()/len() accessors so JS can build a Uint8Array view over the buffer.
 
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 
 thread_local! {
-    // (ptr, len) of the current shared buffer, 0 when none.
     static CUR: RefCell<(usize, usize)> = const { RefCell::new((0, 0)) };
 }
 
-// Allocate `len` bytes in wasm linear memory and hand back a stable pointer.
-// Ownership stays on the Rust side; JS only borrows a view over it.
 #[wasm_bindgen]
 pub fn alloc(len: usize) -> *mut u8 {
     let mut v = vec![0u8; len];
@@ -20,11 +17,27 @@ pub fn alloc(len: usize) -> *mut u8 {
     ptr
 }
 
-// Reclaim a buffer previously returned by alloc.
 #[wasm_bindgen]
 pub fn free(ptr: *mut u8, len: usize) {
     unsafe {
         drop(Vec::from_raw_parts(ptr, len, len));
     }
     CUR.with(|c| *c.borrow_mut() = (0, 0));
+}
+
+// JS reads these, then does `new Uint8Array(wasm.memory.buffer, buffer_ptr(), buffer_len())`.
+#[wasm_bindgen]
+pub fn buffer_ptr() -> *const u8 {
+    CUR.with(|c| c.borrow().0 as *const u8)
+}
+
+#[wasm_bindgen]
+pub fn buffer_len() -> usize {
+    CUR.with(|c| c.borrow().1)
+}
+
+// Internal mutable view for the in-place op path.
+pub(crate) fn as_mut_slice() -> &'static mut [u8] {
+    let (ptr, len) = CUR.with(|c| *c.borrow());
+    unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, len) }
 }
