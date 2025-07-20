@@ -1,6 +1,12 @@
 // repo: www/main.ts
-// v2: add the path selector. copy = process_copy; shared = zero-copy over
-// wasm linear memory via alloc/ptr/len + a Uint8Array view.
+// v3: fix the stale-view bug on the shared path.
+//
+// BUG (v2): `const mem = new Uint8Array(memory.buffer, p, n)` was taken once.
+// If a later wasm call grows linear memory (memory.grow), the old ArrayBuffer
+// is DETACHED and every view over it becomes zero-length/unusable. Any alloc
+// that triggers growth invalidates views made before it.
+// FIX: re-fetch the view (new Uint8Array(wasm.memory.buffer, ...)) AFTER the
+// last call that could grow memory, and never hold a view across such a call.
 import init, {
   process_copy,
   process_inplace,
@@ -19,6 +25,9 @@ const opSel = document.getElementById("op") as HTMLSelectElement;
 const runBtn = document.getElementById("run") as HTMLButtonElement;
 const timings = document.getElementById("timings") as HTMLDivElement;
 
+const memBytes = (at: number, n: number) =>
+  new Uint8Array((wasm as any).memory.buffer, at, n); // always from the live buffer
+
 async function loadImageToCanvas(file: File) {
   const bmp = await createImageBitmap(file);
   canvas.width = bmp.width;
@@ -28,24 +37,22 @@ async function loadImageToCanvas(file: File) {
 }
 
 function runCopy(data: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
-  const out = process_copy(data, w, h, opSel.value, "");
-  return new Uint8ClampedArray(out);
+  return new Uint8ClampedArray(process_copy(data, w, h, opSel.value, ""));
 }
 
 function runShared(data: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
   const n = w * h * 4;
+
+  // alloc may grow memory: fetch the write view AFTER it, not before.
   const p = alloc(n);
+  memBytes(p, n).set(data);
 
-  // View over wasm memory at the alloc'd region, write pixels in.
-  const mem = new Uint8Array((wasm as any).memory.buffer, p, n);
-  mem.set(data);
+  // process_inplace can also grow (scratch buffers). Do NOT reuse any view
+  // captured before this call; re-fetch below.
+  process_inplace(w, h, opSel.value, "");
 
-  process_inplace(w, h, opSel.value, ""); // operates on shared buffer in place
-
-  // Copy the result back out of linear memory for putImageData.
-  const result = new Uint8ClampedArray(
-    new Uint8Array((wasm as any).memory.buffer, ptr(), len()).slice(),
-  );
+  // Fresh view over the (possibly new) buffer for read-back.
+  const result = new Uint8ClampedArray(memBytes(ptr(), len()).slice());
   free(p, n);
   return result;
 }
