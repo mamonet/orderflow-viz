@@ -16,3 +16,18 @@ js-sys = "0.3"
 [dependencies.web-sys]
 version = "0.3"
 features = ["console"]
+
+# Size-first release build. opt-level="s" trades some speed for a smaller
+# .wasm; lto lets the linker drop unused bindgen glue. abort on panic keeps
+# the unwinding tables out of the binary.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Enable bulk-memory + simd128 so memcpy/convolution lower to the fast wasm
+# ops instead of byte loops. Mirror this in .cargo/config or via
+# RUSTFLAGS="-C target-feature=+simd128,+bulk-memory" at build time.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Os", "--enable-bulk-memory", "--enable-simd"]
