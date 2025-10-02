@@ -1,12 +1,7 @@
 // repo: www/main.ts
-// v3: fix the stale-view bug on the shared path.
-//
-// BUG (v2): `const mem = new Uint8Array(memory.buffer, p, n)` was taken once.
-// If a later wasm call grows linear memory (memory.grow), the old ArrayBuffer
-// is DETACHED and every view over it becomes zero-length/unusable. Any alloc
-// that triggers growth invalidates views made before it.
-// FIX: re-fetch the view (new Uint8Array(wasm.memory.buffer, ...)) AFTER the
-// last call that could grow memory, and never hold a view across such a call.
+// final: track loaded state; show an empty-state prompt instead of processing a
+// blank/garbage canvas or throwing on a zero-size getImageData. Keeps the v3
+// stale-view fix on the shared path.
 import init, {
   process_copy,
   process_inplace,
@@ -25,8 +20,18 @@ const opSel = document.getElementById("op") as HTMLSelectElement;
 const runBtn = document.getElementById("run") as HTMLButtonElement;
 const timings = document.getElementById("timings") as HTMLDivElement;
 
+let hasImage = false; // no pixels until a file is decoded
+
 const memBytes = (at: number, n: number) =>
   new Uint8Array((wasm as any).memory.buffer, at, n); // always from the live buffer
+
+function drawEmptyState() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#888";
+  ctx.font = "16px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("no image loaded", canvas.width / 2, canvas.height / 2);
+}
 
 async function loadImageToCanvas(file: File) {
   const bmp = await createImageBitmap(file);
@@ -34,6 +39,7 @@ async function loadImageToCanvas(file: File) {
   canvas.height = bmp.height;
   ctx.drawImage(bmp, 0, 0);
   bmp.close();
+  hasImage = true;
 }
 
 function runCopy(data: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
@@ -42,22 +48,22 @@ function runCopy(data: Uint8ClampedArray, w: number, h: number): Uint8ClampedArr
 
 function runShared(data: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
   const n = w * h * 4;
-
-  // alloc may grow memory: fetch the write view AFTER it, not before.
-  const p = alloc(n);
+  const p = alloc(n); // may grow memory: fetch write view AFTER
   memBytes(p, n).set(data);
 
-  // process_inplace can also grow (scratch buffers). Do NOT reuse any view
-  // captured before this call; re-fetch below.
-  process_inplace(w, h, opSel.value, "");
-
-  // Fresh view over the (possibly new) buffer for read-back.
+  process_inplace(w, h, opSel.value, ""); // may grow: re-fetch view below
   const result = new Uint8ClampedArray(memBytes(ptr(), len()).slice());
   free(p, n);
   return result;
 }
 
 function run() {
+  if (!hasImage) {
+    timings.textContent = "load an image first.";
+    drawEmptyState();
+    return;
+  }
+
   const { width, height } = canvas;
   const img = ctx.getImageData(0, 0, width, height);
   const path = pathSel.value;
@@ -74,9 +80,12 @@ function run() {
 
 async function main() {
   await init();
+  drawEmptyState();
   fileInput.addEventListener("change", async () => {
     const f = fileInput.files?.[0];
-    if (f) await loadImageToCanvas(f);
+    if (!f) return;
+    await loadImageToCanvas(f);
+    timings.textContent = `loaded ${canvas.width}x${canvas.height}, ready.`;
   });
   runBtn.addEventListener("click", run);
 }
