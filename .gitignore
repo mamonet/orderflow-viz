@@ -1,0 +1,7 @@
+# repo: .gitignore
+/target
+pkg/
+node_modules/
+dist/
+dist/**/*.wasm
+.DS_Store
