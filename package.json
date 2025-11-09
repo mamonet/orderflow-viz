@@ -9,10 +9,14 @@
     "build:wasm:dev": "wasm-pack build --target web --dev --out-dir pkg",
     "dev": "npm run build:wasm:dev && vite",
     "build": "npm run build:wasm && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "//size": "inspect .wasm size: wasm-opt re-optimizes, twiggy ranks top code-size contributors",
+    "size:opt": "wasm-opt -Os pkg/wasm_image_pipeline_bg.wasm -o pkg/wasm_image_pipeline_bg.wasm",
+    "size:top": "twiggy top -n 25 pkg/wasm_image_pipeline_bg.wasm",
+    "size": "npm run build:wasm && npm run size:opt && npm run size:top"
   },
   "devDependencies": {
-    "typescript": "^5.4.0",
-    "vite": "^5.2.0"
+    "typescript": "^5.5.0",
+    "vite": "^5.4.0"
   }
 }
